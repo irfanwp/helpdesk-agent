@@ -12,12 +12,12 @@
     }
     * { box-sizing: border-box; }
     body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
-    main { max-width: 720px; margin: 0 auto; min-height: 100vh; display: flex; flex-direction: column; padding: 24px 16px; }
+    main { max-width: 720px; margin: 0 auto; height: 100vh; height: 100dvh; display: flex; flex-direction: column; padding: 24px 16px; }
     header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
     h1 { font-size: 20px; margin: 0; }
     header a { color: var(--muted); font-size: 13px; }
     .hint { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
-    #log { flex: 1; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; min-height: 360px; }
+    #log { flex: 1; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
     .msg { max-width: 85%; padding: 10px 14px; border-radius: 12px; white-space: pre-wrap; }
     .customer { align-self: flex-end; background: var(--mine); color: var(--accent-text); border-bottom-right-radius: 4px; }
     .assistant { align-self: flex-start; background: var(--theirs); border-bottom-left-radius: 4px; }
