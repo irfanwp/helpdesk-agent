@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Help assistant</title>
+  <style>
+    :root {
+      --bg: #f6f7f9; --panel: #fff; --text: #1d2330; --muted: #667085; --line: #e3e6ec;
+      --accent: #2f5bd3; --accent-text: #fff; --mine: #2f5bd3; --theirs: #f0f2f6;
+      --warn-bg: #fff6e5; --warn-line: #f2c46d;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+    main { max-width: 720px; margin: 0 auto; min-height: 100vh; display: flex; flex-direction: column; padding: 24px 16px; }
+    header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+    h1 { font-size: 20px; margin: 0; }
+    header a { color: var(--muted); font-size: 13px; }
+    .hint { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
+    #log { flex: 1; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; min-height: 360px; }
+    .msg { max-width: 85%; padding: 10px 14px; border-radius: 12px; white-space: pre-wrap; }
+    .customer { align-self: flex-end; background: var(--mine); color: var(--accent-text); border-bottom-right-radius: 4px; }
+    .assistant { align-self: flex-start; background: var(--theirs); border-bottom-left-radius: 4px; }
+    .assistant.handoff { background: var(--warn-bg); border: 1px solid var(--warn-line); }
+    .assistant.error { background: #fdecec; }
+    .sources { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px; }
+    .sources span { background: #fff; border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; color: var(--muted); }
+    .typing { color: var(--muted); font-style: italic; }
+    form { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+    .row { display: flex; gap: 8px; }
+    input { font: inherit; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); }
+    #message { flex: 1; }
+    #email { font-size: 13px; padding: 6px 10px; }
+    button { font: inherit; padding: 10px 18px; border: 0; border-radius: 8px; background: var(--accent); color: var(--accent-text); cursor: pointer; }
+    button:disabled { opacity: .6; cursor: default; }
+    .examples { display: flex; flex-wrap: wrap; gap: 6px; }
+    .examples button { background: var(--panel); color: var(--text); border: 1px solid var(--line); font-size: 13px; padding: 4px 10px; }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Help assistant</h1>
+    <a href="/tickets">Staff: tickets</a>
+  </header>
+  <p class="hint">Answers come only from the help articles, with sources. If they don't cover your question, a person from the team picks it up.</p>
+  <div id="log" aria-live="polite"></div>
+  <form id="form">
+    <div class="examples" id="examples">
+      <button type="button">How long do I have to return something?</button>
+      <button type="button">Do you ship to Germany?</button>
+      <button type="button">Can I pay with Apple Pay?</button>
+      <button type="button">Do you offer wholesale prices?</button>
+    </div>
+    <div class="row">
+      <input id="message" autocomplete="off" maxlength="1000" placeholder="Ask a question…" aria-label="Your question" required>
+      <button id="send">Send</button>
+    </div>
+    <input id="email" type="email" placeholder="Your email (optional, only used if we open a ticket)" aria-label="Your email">
+  </form>
+</main>
+<script>
+  const log = document.getElementById("log");
+  const form = document.getElementById("form");
+  const input = document.getElementById("message");
+  const email = document.getElementById("email");
+  const send = document.getElementById("send");
+  let sessionId = sessionStorage.getItem("helpdesk-session") || crypto.randomUUID();
+  sessionStorage.setItem("helpdesk-session", sessionId);
+
+  function add(role, text, extra = "") {
+    const div = document.createElement("div");
+    div.className = `msg ${role} ${extra}`.trim();
+    div.textContent = text;
+    log.appendChild(div);
+    log.scrollTop = log.scrollHeight;
+    return div;
+  }
+
+  async function ask(text) {
+    add("customer", text);
+    const typing = add("assistant", "Looking in the help articles…", "typing");
+    send.disabled = true;
+    try {
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: text, session_id: sessionId, email: email.value || null }),
+      });
+      const data = await res.json();
+      typing.remove();
+      if (!res.ok) {
+        const detail = Array.isArray(data.detail) ? data.detail.map(d => d.msg).join(" ") : data.detail;
+        add("assistant", detail || "Something went wrong.", "error");
+        return;
+      }
+      const div = add("assistant", data.reply, data.outcome === "handed_off" ? "handoff" : "");
+      if (data.sources.length) {
+        const list = document.createElement("div");
+        list.className = "sources";
+        for (const s of data.sources) {
+          const chip = document.createElement("span");
+          chip.textContent = `Source: ${s.title}`;
+          chip.title = s.id;
+          list.appendChild(chip);
+        }
+        div.appendChild(list);
+      }
+    } catch (err) {
+      typing.remove();
+      add("assistant", "Couldn't reach the server. Please try again.", "error");
+    } finally {
+      send.disabled = false;
+      input.focus();
+    }
+  }
+
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = "";
+    ask(text);
+  });
+  document.getElementById("examples").addEventListener("click", (e) => {
+    if (e.target.tagName === "BUTTON") ask(e.target.textContent);
+  });
+  add("assistant", "Hi! Ask me about shipping, returns, refunds, payments, your account or the warranty.");
+  input.focus();
+</script>
+</body>
+</html>

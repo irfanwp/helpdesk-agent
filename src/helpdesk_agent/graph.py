@@ -112,11 +112,11 @@ def build_graph(searcher: Searcher, llm: LLM, tickets: TicketStore, min_score: f
 
 
 def summarize(state: State) -> str:
-    """A short summary for staff, built in code: the recent conversation and the reason."""
+    """A short summary for staff, built in code: what came just before the question."""
     lines = [f"{t.role}: {t.text}" for t in state.get("history", [])[-2:]]
-    lines.append(f"customer: {state['message']}")
-    lines.append(f"Why handed off: {state['reason']}")
-    return "\n".join(line if len(line) <= 300 else line[:297] + "..." for line in lines)
+    if not lines:
+        return "First message in this chat."
+    return "\n".join(line if len(line) <= 200 else line[:197] + "..." for line in lines)
 
 
 @dataclass

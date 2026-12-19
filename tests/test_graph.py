@@ -98,3 +98,12 @@ def test_input_limits(make_agent) -> None:
     agent.ask("When will I get my refund?", session_id="s")
     with pytest.raises(RateLimited):
         agent.ask("When will I get my refund?", session_id="s")
+
+
+def test_ticket_summary_shows_the_earlier_conversation(make_agent, tickets) -> None:
+    agent = make_agent()
+    first = agent.ask("Who is your CEO?", session_id="s")
+    assert tickets.get(first.ticket_id).summary == "First message in this chat."
+    second = agent.ask("Do you offer wholesale prices?", session_id="s")
+    summary = tickets.get(second.ticket_id).summary
+    assert summary.startswith("customer: Who is your CEO?\nassistant: I couldn't find")

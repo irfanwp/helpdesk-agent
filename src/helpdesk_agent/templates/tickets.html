@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tickets</title>
+  <style>
+    :root { --bg: #f6f7f9; --panel: #fff; --text: #1d2330; --muted: #667085; --line: #e3e6ec; --accent: #2f5bd3; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+    main { max-width: 1100px; margin: 0 auto; padding: 24px 16px; }
+    header { display: flex; align-items: center; gap: 16px; margin-bottom: 16px; flex-wrap: wrap; }
+    h1 { font-size: 20px; margin: 0; margin-right: auto; }
+    header a { color: var(--muted); font-size: 13px; }
+    select, button { font: inherit; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text); }
+    button.resolve { background: var(--accent); color: #fff; border: 0; cursor: pointer; }
+    table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); background: #fafbfc; }
+    tr:last-child td { border-bottom: 0; }
+    .summary { white-space: pre-wrap; color: var(--muted); font-size: 13px; margin-top: 4px; }
+    .status { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: #fff6e5; }
+    .status.resolved { background: #e7f6ec; }
+    .empty { text-align: center; color: var(--muted); padding: 32px; }
+    .nowrap { white-space: nowrap; }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Handoff tickets</h1>
+    <label>Show
+      <select id="filter">
+        <option value="open">Open</option>
+        <option value="resolved">Resolved</option>
+        <option value="">All</option>
+      </select>
+    </label>
+    <button id="refresh" type="button">Refresh</button>
+    <a href="/">Back to chat</a>
+  </header>
+  <table>
+    <thead>
+      <tr><th>#</th><th>Created (UTC)</th><th>Question and summary</th><th>Reason</th><th>Email</th><th>Status</th><th></th></tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
+</main>
+<script>
+  const rows = document.getElementById("rows");
+  const filter = document.getElementById("filter");
+
+  function cell(tr, text, className = "") {
+    const td = document.createElement("td");
+    td.textContent = text ?? "";
+    if (className) td.className = className;
+    tr.appendChild(td);
+    return td;
+  }
+
+  async function load() {
+    const query = filter.value ? `?status=${filter.value}` : "";
+    const tickets = await (await fetch(`/api/tickets${query}`)).json();
+    rows.replaceChildren();
+    if (!tickets.length) {
+      const tr = rows.insertRow();
+      const td = cell(tr, "No tickets here.", "empty");
+      td.colSpan = 7;
+      return;
+    }
+    for (const t of tickets) {
+      const tr = rows.insertRow();
+      cell(tr, t.id);
+      cell(tr, t.created_at.replace("T", " ").replace("+00:00", ""), "nowrap");
+      const q = cell(tr, t.question);
+      const summary = document.createElement("div");
+      summary.className = "summary";
+      summary.textContent = t.summary;
+      q.appendChild(summary);
+      cell(tr, t.reason);
+      cell(tr, t.email || "-");
+      const status = document.createElement("span");
+      status.className = `status ${t.status}`;
+      status.textContent = t.status;
+      cell(tr, "").appendChild(status);
+      const actions = cell(tr, "");
+      if (t.status === "open") {
+        const btn = document.createElement("button");
+        btn.className = "resolve";
+        btn.textContent = "Resolve";
+        btn.onclick = async () => {
+          btn.disabled = true;
+          await fetch(`/api/tickets/${t.id}/resolve`, { method: "POST" });
+          load();
+        };
+        actions.appendChild(btn);
+      }
+    }
+  }
+
+  filter.onchange = load;
+  document.getElementById("refresh").onclick = load;
+  setInterval(load, 10000);
+  load();
+</script>
+</body>
+</html>
