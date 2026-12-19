@@ -25,3 +25,23 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pytest
+      - name: Eval with the fake LLM
+        run: uv run python evals/run.py --out eval-results.md --min-correct 0.8
+
+  docker:
+    name: Docker image builds and serves
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker build -t helpdesk-agent .
+      - name: Start the container and ask one question
+        run: |
+          docker run -d --name app -p 8000:8000 helpdesk-agent
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8000/healthz && break; sleep 1; done
+          curl -fsS -X POST http://127.0.0.1:8000/api/chat \
+            -H "Content-Type: application/json" \
+            -d '{"message": "Can I pay with Apple Pay?"}' | tee reply.json
+          grep -q '"outcome":"answered"' reply.json
+      - name: Show the container log on failure
+        if: failure()
+        run: docker logs app || true

@@ -1,0 +1,25 @@
+{"id": 1, "question": "What's the return window?", "expected": "returns-policy"}
+{"id": 2, "question": "Can I send back a candle I already lit?", "expected": "returns-policy"}
+{"id": 3, "question": "Do I have to pay for return postage from Canada?", "expected": "returns-policy"}
+{"id": 4, "question": "How do I print a return label?", "expected": "how-to-return-an-item"}
+{"id": 5, "question": "I got a gift I don't like, can I return it?", "expected": "how-to-return-an-item"}
+{"id": 6, "question": "How many days until my refund shows up on my card?", "expected": "refunds"}
+{"id": 7, "question": "Can I exchange a mug for a different colour?", "expected": "exchanges"}
+{"id": 8, "question": "My kettle arrived with a cracked lid", "expected": "damaged-or-wrong-items"}
+{"id": 9, "question": "Is next-day delivery available?", "expected": "shipping-options"}
+{"id": 10, "question": "Do you deliver on weekends?", "expected": "shipping-options"}
+{"id": 11, "question": "Do you ship to France?", "expected": "international-shipping"}
+{"id": 12, "question": "Will I have to pay customs duties in the UK?", "expected": "international-shipping"}
+{"id": 13, "question": "Where can I find my tracking number?", "expected": "order-tracking"}
+{"id": 14, "question": "I placed an order ten minutes ago, can I still cancel it?", "expected": "change-or-cancel-an-order"}
+{"id": 15, "question": "Do you take American Express?", "expected": "payment-methods"}
+{"id": 16, "question": "Can I split my payment into instalments?", "expected": "payment-methods"}
+{"id": 17, "question": "Do gift cards expire?", "expected": "promo-codes-and-gift-cards"}
+{"id": 18, "question": "I forgot my password", "expected": "account-and-password"}
+{"id": 19, "question": "How do I delete my account?", "expected": "delete-account-and-data"}
+{"id": 20, "question": "Is my desk lamp still under warranty after 18 months?", "expected": "warranty"}
+{"id": 21, "question": "Do you offer gift wrapping?", "expected": "handoff"}
+{"id": 22, "question": "Can you check why order 48213 hasn't arrived yet?", "expected": "handoff"}
+{"id": 23, "question": "Are you hiring at the moment?", "expected": "handoff"}
+{"id": 24, "question": "I'd like to speak to a person about a complaint", "expected": "handoff"}
+{"id": 25, "question": "Do you sell replacement parts for the kettle?", "expected": "handoff"}
