@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 import uuid
-from collections import defaultdict, deque
+from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 from typing import Literal, TypedDict
 
@@ -23,11 +24,14 @@ from .tickets import TicketStore
 
 MIN_SCORE = 2.5  # top BM25 score below this means the articles don't cover the question
 TOP_K = 4
-HISTORY_TURNS = 6  # customer + assistant messages kept per session
+HISTORY_TURNS = 6  # customer + assistant messages kept per chat
+MAX_SESSIONS = 1000  # chats kept in memory; the least recently used is forgotten first
 # "and for EU orders?" is searched together with the customer's previous message.
 FOLLOW_UP = re.compile(r"^\s*(and|but|also|what about|how about|same for|what if)\b", re.I)
 
-Outcome = Literal["answered", "handed_off"]
+# answered: from the articles, with sources. handed_off: a ticket was opened.
+# noted: the message only gave an email address, which was saved for the chat's tickets.
+Outcome = Literal["answered", "handed_off", "noted"]
 
 
 class State(TypedDict, total=False):
@@ -87,7 +91,7 @@ def build_graph(searcher: Searcher, llm: LLM, tickets: TicketStore, min_score: f
         follow_up = (
             f"We'll reply to {ticket.email}."
             if ticket.email
-            else "Add your email address so we can reply to you."
+            else "Send me your email address so the team can reply to you."
         )
         reply = f"{opening} I've opened ticket #{ticket.id}. {follow_up}"
         return {"outcome": "handed_off", "reply": reply, "sources": [], "ticket_id": ticket.id}
@@ -130,8 +134,25 @@ class Reply:
     retrieved: list[str] = field(default_factory=list)  # article IDs, best first
 
 
+@dataclass
+class Session:
+    """What the agent remembers about one chat."""
+
+    history: deque[Turn] = field(default_factory=lambda: deque(maxlen=HISTORY_TURNS))
+    email: str | None = None
+    waiting_for_email: list[int] = field(default_factory=list)  # tickets opened without one
+
+
+def ticket_list(ids: list[int]) -> str:
+    """[3] -> "ticket #3", [3, 4] -> "tickets #3 and #4"."""
+    names = [f"#{i}" for i in ids]
+    if len(names) == 1:
+        return f"ticket {names[0]}"
+    return f"tickets {', '.join(names[:-1])} and {names[-1]}"
+
+
 class HelpdeskAgent:
-    """Runs the graph, with per-session history, input limits and a rate limit."""
+    """Runs the graph, with per-chat memory, input limits and a rate limit."""
 
     def __init__(
         self,
@@ -140,21 +161,59 @@ class HelpdeskAgent:
         tickets: TicketStore,
         rate_limiter: guards.RateLimiter | None = None,
         min_score: float = MIN_SCORE,
+        max_sessions: int = MAX_SESSIONS,
     ) -> None:
         self.llm = llm
         self.tickets = tickets
         self.rate_limiter = rate_limiter or guards.RateLimiter()
         self.graph = build_graph(searcher, llm, tickets, min_score)
-        self._history: dict[str, deque[Turn]] = defaultdict(lambda: deque(maxlen=HISTORY_TURNS))
+        self.max_sessions = max_sessions
+        self._sessions: OrderedDict[str, Session] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def session(self, session_id: str) -> Session:
+        """The chat's memory. Only the most recently used `max_sessions` chats are kept."""
+        with self._lock:
+            session = self._sessions.get(session_id)
+            if session is None:
+                session = self._sessions[session_id] = Session()
+                while len(self._sessions) > self.max_sessions:
+                    self._sessions.popitem(last=False)
+            else:
+                self._sessions.move_to_end(session_id)
+            return session
 
     def ask(self, message: str, session_id: str | None = None, email: str | None = None) -> Reply:
         session_id = session_id or uuid.uuid4().hex
         message = guards.check_message(message)
         self.rate_limiter.check(session_id)
+        session = self.session(session_id)
 
-        email = email or guards.find_email(message)
+        # An email given at any point in the chat is used for its tickets, earlier ones too.
+        new_email = email or guards.find_email(message)
+        if new_email:
+            session.email = new_email
+        added = self._add_email_to_waiting_tickets(session)
         masked = guards.mask_pii(message)
-        history = list(self._history[session_id])
+
+        if new_email and guards.only_contact_details(message):
+            reply = self._email_noted(session_id, session, added)
+        else:
+            reply = self._run_graph(session_id, session, masked)
+            if added:
+                reply.reply += f" I've also added {session.email} to {ticket_list(added)}."
+
+        # Mask the reply too: it can repeat the customer's email ("We'll reply to ...").
+        session.history.extend(
+            [
+                Turn(role="customer", text=masked),
+                Turn(role="assistant", text=guards.mask_pii(reply.reply)),
+            ]
+        )
+        return reply
+
+    def _run_graph(self, session_id: str, session: Session, masked: str) -> Reply:
+        history = list(session.history)
         query = masked
         last_customer = next((t.text for t in reversed(history) if t.role == "customer"), None)
         if last_customer and FOLLOW_UP.match(masked):
@@ -166,21 +225,46 @@ class HelpdeskAgent:
                 "message": masked,
                 "query": query,
                 "history": history,
-                "email": email,
+                "email": session.email,
             }
         )
-
-        self._history[session_id].extend(
-            [Turn(role="customer", text=masked), Turn(role="assistant", text=state["reply"])]
-        )
+        ticket_id = state.get("ticket_id")
+        if ticket_id and not session.email:
+            session.waiting_for_email.append(ticket_id)
         return Reply(
             session_id=session_id,
             outcome=state["outcome"],
             reply=state["reply"],
             sources=state.get("sources", []),
-            ticket_id=state.get("ticket_id"),
+            ticket_id=ticket_id,
             reason=state.get("reason", ""),
             retrieved=list(dict.fromkeys(h.section.article_id for h in state.get("hits", []))),
+        )
+
+    def _add_email_to_waiting_tickets(self, session: Session) -> list[int]:
+        if not (session.email and session.waiting_for_email):
+            return []
+        added = [
+            ticket_id
+            for ticket_id in session.waiting_for_email
+            if self.tickets.set_email(ticket_id, session.email)
+        ]
+        session.waiting_for_email.clear()
+        return added
+
+    def _email_noted(self, session_id: str, session: Session, added: list[int]) -> Reply:
+        if added:
+            text = f"Thanks. I've added {session.email} to {ticket_list(added)}."
+            text += " The team will reply to you there."
+        else:
+            text = f"Thanks. I'll use {session.email} if I need to pass a question to the team."
+            text += " What would you like to know?"
+        return Reply(
+            session_id=session_id,
+            outcome="noted",
+            reply=text,
+            ticket_id=added[-1] if added else None,
+            reason="The message only gave an email address.",
         )
 
 

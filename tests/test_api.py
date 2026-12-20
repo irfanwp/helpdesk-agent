@@ -7,7 +7,7 @@ from helpdesk_agent.guards import RateLimiter
 
 @pytest.fixture
 def client(make_agent) -> TestClient:
-    return TestClient(create_app(make_agent()))
+    return TestClient(create_app(make_agent(), staff_password=""))
 
 
 def test_pages_are_served(client: TestClient) -> None:
@@ -60,3 +60,34 @@ def test_rate_limit(make_agent) -> None:
     res = client.post("/api/chat", json=payload)
     assert res.status_code == 429
     assert "too quickly" in res.json()["detail"]
+
+
+def test_rate_limit_per_ip_address_covers_new_chats(make_agent) -> None:
+    client = TestClient(create_app(make_agent(), ip_limiter=RateLimiter(limit=2)))
+    for _ in range(2):  # no session_id: each message starts a new chat
+        assert client.post("/api/chat", json={"message": "Apple Pay?"}).status_code == 200
+    assert client.post("/api/chat", json={"message": "Apple Pay?"}).status_code == 429
+
+
+def test_email_only_message_is_noted(client: TestClient) -> None:
+    payload = {"message": "Do you offer wholesale prices?", "session_id": "s"}
+    ticket_id = client.post("/api/chat", json=payload).json()["ticket_id"]
+    body = client.post("/api/chat", json={"message": "a@b.example", "session_id": "s"}).json()
+    assert (body["outcome"], body["ticket_id"]) == ("noted", ticket_id)
+    assert client.get("/api/tickets").json()[0]["email"] == "a@b.example"
+
+
+def test_staff_password_protects_tickets_but_not_chat(make_agent) -> None:
+    client = TestClient(create_app(make_agent(), staff_password="s3cret"))
+    assert client.get("/").status_code == 200
+    assert client.post("/api/chat", json={"message": "Apple Pay?"}).status_code == 200
+    for method, url in [
+        ("GET", "/tickets"),
+        ("GET", "/api/tickets"),
+        ("POST", "/api/tickets/1/resolve"),
+    ]:
+        res = client.request(method, url)
+        assert res.status_code == 401 and "Basic" in res.headers["www-authenticate"]
+        assert client.request(method, url, auth=("staff", "wrong")).status_code == 401
+    assert client.get("/api/tickets", auth=("staff", "s3cret")).status_code == 200
+    assert client.get("/tickets", auth=("anyone", "s3cret")).status_code == 200

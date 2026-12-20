@@ -23,3 +23,14 @@ def test_tickets_persist_in_a_file(tmp_path) -> None:
     reopened = TicketStore(path)
     assert len(reopened.list()) == 1
     reopened.close()
+
+
+def test_set_email_only_fills_a_missing_email_on_an_open_ticket(tickets: TicketStore) -> None:
+    ticket = tickets.create(session_id="s", question="q", summary="s", reason="r", email=None)
+    updated = tickets.set_email(ticket.id, "a@b.example")
+    assert updated is not None and updated.email == "a@b.example"
+    assert tickets.set_email(ticket.id, "c@d.example") is None  # already has one
+    other = tickets.create(session_id="s", question="q", summary="s", reason="r", email=None)
+    tickets.resolve(other.id)
+    assert tickets.set_email(other.id, "a@b.example") is None  # already resolved
+    assert tickets.set_email(999, "a@b.example") is None

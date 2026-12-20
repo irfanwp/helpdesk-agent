@@ -36,12 +36,16 @@ jobs:
       - run: docker build -t helpdesk-agent .
       - name: Start the container and ask one question
         run: |
-          docker run -d --name app -p 8000:8000 helpdesk-agent
+          docker run -d --name app -p 8000:8000 -e HELPDESK_STAFF_PASSWORD=ci-only helpdesk-agent
           for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8000/healthz && break; sleep 1; done
           curl -fsS -X POST http://127.0.0.1:8000/api/chat \
             -H "Content-Type: application/json" \
             -d '{"message": "Can I pay with Apple Pay?"}' | tee reply.json
           grep -q '"outcome":"answered"' reply.json
+      - name: The ticket API needs the staff password
+        run: |
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/api/tickets)" = 401
+          curl -fsS -u staff:ci-only http://127.0.0.1:8000/api/tickets
       - name: Show the container log on failure
         if: failure()
         run: docker logs app || true

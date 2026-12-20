@@ -77,6 +77,15 @@ class TicketStore:
             rows = self._db.execute(sql + " ORDER BY id DESC", args).fetchall()
         return [Ticket(**row) for row in rows]
 
+    def set_email(self, ticket_id: int, email: str) -> Ticket | None:
+        """Add an email to an open ticket that has none. Returns None if nothing changed."""
+        with self._lock, self._db:
+            cur = self._db.execute(
+                "UPDATE tickets SET email = ? WHERE id = ? AND email IS NULL AND status = 'open'",
+                (email, ticket_id),
+            )
+        return self.get(ticket_id) if cur.rowcount else None
+
     def resolve(self, ticket_id: int) -> Ticket | None:
         with self._lock, self._db:
             self._db.execute(

@@ -56,3 +56,34 @@ def test_rate_limiter() -> None:
         limiter.check("s", now=2)
     limiter.check("other", now=2)  # other sessions aren't affected
     limiter.check("s", now=61)  # the window has moved on
+
+
+def test_rate_limiter_forgets_the_oldest_keys() -> None:
+    limiter = guards.RateLimiter(limit=1, window=60, max_keys=2)
+    limiter.check("a", now=0)
+    limiter.check("b", now=0)
+    limiter.check("c", now=0)  # "a" is forgotten to keep memory bounded
+    limiter.check("a", now=1)  # so it's allowed again
+    with pytest.raises(guards.RateLimited):
+        limiter.check("c", now=1)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "jo@mail.example",
+        "my email is jo@mail.example",
+        "It's jo@mail.example, thanks!",
+        "You can reach me at jo@mail.example or on +1 555 010 2030",
+    ],
+)
+def test_only_contact_details(text: str) -> None:
+    assert guards.only_contact_details(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["my email is", "Can I get a refund? jo@mail.example", "Talk to a person, jo@mail.example"],
+)
+def test_not_only_contact_details(text: str) -> None:
+    assert not guards.only_contact_details(text)

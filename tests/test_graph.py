@@ -107,3 +107,56 @@ def test_ticket_summary_shows_the_earlier_conversation(make_agent, tickets) -> N
     second = agent.ask("Do you offer wholesale prices?", session_id="s")
     summary = tickets.get(second.ticket_id).summary
     assert summary.startswith("customer: Who is your CEO?\nassistant: I couldn't find")
+
+
+def test_email_sent_after_a_handoff_is_added_to_the_ticket(make_agent, tickets) -> None:
+    llm = StubLLM()
+    agent = make_agent(llm)
+    first = agent.ask("Do you offer wholesale prices?", session_id="s")
+    assert "Send me your email address" in first.reply
+    assert tickets.get(first.ticket_id).email is None
+
+    calls_before = len(llm.calls)
+    reply = agent.ask("my email is jane@test.example", session_id="s")
+    assert reply.outcome == "noted" and reply.ticket_id == first.ticket_id
+    assert reply.reply.startswith(
+        f"Thanks. I've added jane@test.example to ticket #{first.ticket_id}"
+    )
+    assert tickets.get(first.ticket_id).email == "jane@test.example"
+    assert len(llm.calls) == calls_before  # no model call, no search
+    assert len(tickets.list()) == 1  # and no second ticket
+
+
+def test_email_with_a_later_question_is_added_too(make_agent, tickets) -> None:
+    agent = make_agent()
+    first = agent.ask("Do you offer wholesale prices?", session_id="s")
+    reply = agent.ask("When will I get my refund?", session_id="s", email="jane@test.example")
+    assert reply.outcome == "answered"
+    assert reply.reply.endswith(f"I've also added jane@test.example to ticket #{first.ticket_id}.")
+    assert tickets.get(first.ticket_id).email == "jane@test.example"
+
+
+def test_email_given_first_is_used_for_later_tickets(make_agent, tickets) -> None:
+    agent = make_agent()
+    noted = agent.ask("jo@mail.example", session_id="s")
+    assert noted.outcome == "noted" and noted.ticket_id is None
+    reply = agent.ask("Do you offer wholesale prices?", session_id="s")
+    assert tickets.get(reply.ticket_id).email == "jo@mail.example"
+    assert "We'll reply to jo@mail.example" in reply.reply
+
+
+def test_email_in_a_reply_never_reaches_the_model(make_agent) -> None:
+    llm = StubLLM()
+    agent = make_agent(llm)
+    agent.ask("Do you offer wholesale prices?", session_id="s", email="jo@mail.example")
+    agent.ask("When will I get my refund?", session_id="s")
+    history = llm.calls[-1][2]
+    assert any("[email]" in t.text for t in history)
+    assert not any("jo@mail.example" in t.text for t in history)
+
+
+def test_only_recent_chats_are_kept_in_memory(make_agent) -> None:
+    agent = make_agent(max_sessions=2)
+    for session_id in ["a", "b", "c"]:
+        agent.ask("When will I get my refund?", session_id=session_id)
+    assert list(agent._sessions) == ["b", "c"]

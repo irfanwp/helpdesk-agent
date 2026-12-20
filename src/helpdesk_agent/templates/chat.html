@@ -25,7 +25,13 @@
     .assistant.error { background: #fdecec; }
     .sources { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px; }
     .sources span { background: #fff; border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; color: var(--muted); }
-    .typing { color: var(--muted); font-style: italic; }
+    .typing { display: flex; gap: 5px; align-items: center; padding: 14px 16px; }
+    .typing i { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); opacity: .35; animation: blink 1.2s infinite ease-in-out; }
+    .typing i:nth-of-type(2) { animation-delay: .2s; }
+    .typing i:nth-of-type(3) { animation-delay: .4s; }
+    @keyframes blink { 0%, 80%, 100% { opacity: .35; transform: none; } 40% { opacity: 1; transform: translateY(-3px); } }
+    @media (prefers-reduced-motion: reduce) { .typing i { animation: none; opacity: .6; } }
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
     form { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
     .row { display: flex; gap: 8px; }
     input { font: inherit; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); }
@@ -65,52 +71,116 @@
   const input = document.getElementById("message");
   const email = document.getElementById("email");
   const send = document.getElementById("send");
+  const examples = document.getElementById("examples");
+  const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // Replies aren't streamed: the server checks each answer before sending it. So the page shows
+  // typing dots while it waits (at least briefly, so they don't just flicker), then reveals the
+  // checked answer word by word.
+  const MIN_TYPING_MS = reduceMotion ? 0 : 700;
+  const REVEAL_MS = 1200;
   let sessionId = sessionStorage.getItem("helpdesk-session") || crypto.randomUUID();
   sessionStorage.setItem("helpdesk-session", sessionId);
+  let busy = false;
+
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const scrollDown = () => { log.scrollTop = log.scrollHeight; };
 
   function add(role, text, extra = "") {
     const div = document.createElement("div");
     div.className = `msg ${role} ${extra}`.trim();
     div.textContent = text;
     log.appendChild(div);
-    log.scrollTop = log.scrollHeight;
+    scrollDown();
     return div;
   }
 
+  function addTyping() {
+    const div = add("assistant", "", "typing");
+    div.innerHTML = '<span class="sr-only">The assistant is typing</span><i></i><i></i><i></i>';
+    return div;
+  }
+
+  // Screen readers get the whole reply at once; the word-by-word text is hidden from them.
+  async function addReply(text, extra) {
+    const div = add("assistant", "", extra);
+    const full = document.createElement("span");
+    full.className = "sr-only";
+    full.textContent = text;
+    const shown = document.createElement("span");
+    shown.setAttribute("aria-hidden", "true");
+    div.append(full, shown);
+    if (reduceMotion) {
+      shown.textContent = text;
+    } else {
+      const words = text.split(/(\s+)/);
+      const delay = Math.min(40, REVEAL_MS / words.length);
+      for (const word of words) {
+        shown.textContent += word;
+        scrollDown();
+        if (word.trim()) await sleep(delay);
+      }
+    }
+    return div;
+  }
+
+  function addSources(div, sources) {
+    if (!sources.length) return;
+    const list = document.createElement("div");
+    list.className = "sources";
+    for (const s of sources) {
+      const chip = document.createElement("span");
+      chip.textContent = `Source: ${s.title}`;
+      chip.title = s.id;
+      list.appendChild(chip);
+    }
+    div.appendChild(list);
+    scrollDown();
+  }
+
+  function setBusy(value) {
+    busy = value;
+    send.disabled = value;
+    for (const button of examples.querySelectorAll("button")) button.disabled = value;
+  }
+
+  function errorText(res, data) {
+    const detail = data && data.detail;
+    if (Array.isArray(detail)) return detail.map((d) => d.msg).join(" ");
+    if (typeof detail === "string") return detail;
+    return `Something went wrong on the server (error ${res.status}). Please try again.`;
+  }
+
   async function ask(text) {
+    if (busy) return;
+    setBusy(true);
     add("customer", text);
-    const typing = add("assistant", "Looking in the help articles…", "typing");
-    send.disabled = true;
+    const typing = addTyping();
     try {
-      const res = await fetch("/api/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: text, session_id: sessionId, email: email.value || null }),
-      });
-      const data = await res.json();
-      typing.remove();
-      if (!res.ok) {
-        const detail = Array.isArray(data.detail) ? data.detail.map(d => d.msg).join(" ") : data.detail;
-        add("assistant", detail || "Something went wrong.", "error");
+      let res;
+      try {
+        [res] = await Promise.all([
+          fetch("/api/chat", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ message: text, session_id: sessionId, email: email.value || null }),
+          }),
+          sleep(MIN_TYPING_MS),
+        ]);
+      } catch {
+        typing.remove();
+        add("assistant", "Couldn't reach the server. Please try again.", "error");
         return;
       }
-      const div = add("assistant", data.reply, data.outcome === "handed_off" ? "handoff" : "");
-      if (data.sources.length) {
-        const list = document.createElement("div");
-        list.className = "sources";
-        for (const s of data.sources) {
-          const chip = document.createElement("span");
-          chip.textContent = `Source: ${s.title}`;
-          chip.title = s.id;
-          list.appendChild(chip);
-        }
-        div.appendChild(list);
-      }
-    } catch (err) {
+      const data = await res.json().catch(() => null);
       typing.remove();
-      add("assistant", "Couldn't reach the server. Please try again.", "error");
+      if (!res.ok || !data) {
+        add("assistant", errorText(res, data), "error");
+        return;
+      }
+      const div = await addReply(data.reply, data.outcome === "handed_off" ? "handoff" : "");
+      addSources(div, data.sources);
     } finally {
-      send.disabled = false;
+      setBusy(false);
       input.focus();
     }
   }
@@ -118,11 +188,11 @@
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     const text = input.value.trim();
-    if (!text) return;
+    if (!text || busy) return;
     input.value = "";
     ask(text);
   });
-  document.getElementById("examples").addEventListener("click", (e) => {
+  examples.addEventListener("click", (e) => {
     if (e.target.tagName === "BUTTON") ask(e.target.textContent);
   });
   add("assistant", "Hi! Ask me about shipping, returns, refunds, payments, your account or the warranty.");

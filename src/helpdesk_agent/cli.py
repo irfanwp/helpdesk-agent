@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 
 from .graph import build_agent
 from .guards import InputError
+
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 
 def _common(parser: argparse.ArgumentParser) -> None:
@@ -51,6 +54,12 @@ def main(argv: list[str] | None = None) -> int:
     from .api import create_app
 
     print(f"Helpdesk agent ({agent.llm.name}) on http://{args.host}:{args.port}")
+    if args.host not in LOCAL_HOSTS and not os.getenv("HELPDESK_STAFF_PASSWORD"):
+        print(
+            "Warning: anyone who can reach this server can open the staff page and see customer"
+            " emails. Set HELPDESK_STAFF_PASSWORD to protect it.",
+            file=sys.stderr,
+        )
     uvicorn.run(create_app(agent), host=args.host, port=args.port)
     return 0
 

@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import re
+import threading
 import time
-from collections import defaultdict, deque
+from collections import OrderedDict, deque
 
 MAX_MESSAGE_CHARS = 1000
 
@@ -60,6 +61,21 @@ def wants_human(text: str) -> bool:
     return bool(HUMAN_REQUEST.search(text))
 
 
+# Words that can sit around an email address in a message that only gives contact details.
+CONTACT_FILLER = frozenset(
+    """my email e mail address is it's its it here here's you can reach me at on contact use
+    this the thanks thank please ok okay sure and or phone number""".split()  # noqa: SIM905
+)
+
+
+def only_contact_details(text: str) -> bool:
+    """True for messages like "my email is jo@mail.example" that ask nothing."""
+    if not EMAIL.search(text):
+        return False
+    rest = PHONE.sub(" ", EMAIL.sub(" ", text)).lower()
+    return all(word in CONTACT_FILLER for word in re.findall(r"[a-z']+", rest))
+
+
 def check_message(text: str) -> str:
     """Return the cleaned message, or raise InputError."""
     text = text.strip()
@@ -71,18 +87,31 @@ def check_message(text: str) -> str:
 
 
 class RateLimiter:
-    """At most `limit` messages per `window` seconds for each session, kept in memory."""
+    """At most `limit` messages per `window` seconds for each key (a chat or an IP address).
 
-    def __init__(self, limit: int = 10, window: float = 60.0) -> None:
+    Kept in memory. Only the `max_keys` most recently seen keys are remembered, so the memory
+    used stays bounded however many keys show up.
+    """
+
+    def __init__(self, limit: int = 10, window: float = 60.0, max_keys: int = 10_000) -> None:
         self.limit = limit
         self.window = window
-        self._seen: dict[str, deque[float]] = defaultdict(deque)
+        self.max_keys = max_keys
+        self._seen: OrderedDict[str, deque[float]] = OrderedDict()
+        self._lock = threading.Lock()
 
     def check(self, key: str, now: float | None = None) -> None:
         now = time.monotonic() if now is None else now
-        seen = self._seen[key]
-        while seen and now - seen[0] >= self.window:
-            seen.popleft()
-        if len(seen) >= self.limit:
-            raise RateLimited("You're sending messages too quickly. Please wait a minute.")
-        seen.append(now)
+        with self._lock:
+            seen = self._seen.get(key)
+            if seen is None:
+                seen = self._seen[key] = deque()
+                if len(self._seen) > self.max_keys:
+                    self._seen.popitem(last=False)
+            else:
+                self._seen.move_to_end(key)
+            while seen and now - seen[0] >= self.window:
+                seen.popleft()
+            if len(seen) >= self.limit:
+                raise RateLimited("You're sending messages too quickly. Please wait a minute.")
+            seen.append(now)
