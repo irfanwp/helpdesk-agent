@@ -1,6 +1,6 @@
 [project]
 name = "helpdesk-agent"
-version = "0.1.0"
+version = "0.2.0"
 description = "A small AI helpdesk assistant that answers customer questions from your help articles, cites its sources, and hands the conversation to a human when it isn't sure."
 readme = "README.md"
 license = "MIT"

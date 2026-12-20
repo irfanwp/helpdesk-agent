@@ -4,10 +4,10 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-brightgreen)
 
-A small AI helpdesk assistant that answers customer questions from your help articles, cites its
+An AI helpdesk assistant that answers customer questions from your help articles, cites its
 sources, and hands the conversation to a human when it isn't sure.
 
-![A customer asks two questions that are answered with sources, then a third the articles don't cover, which opens a ticket that shows up on the staff page](docs/demo.gif)
+![A customer asks about returns: typing dots, then an answer with its source. The articles don't cover wholesale prices, so a ticket is opened. The customer sends their email, it's added to the ticket, and the ticket shows up on the staff page](docs/demo.gif)
 
 - **Answers only from your articles.** It searches a folder of Markdown help articles and shows
   which ones it used.
@@ -45,7 +45,12 @@ flowchart LR
    email, if they gave one.
 
 The last few messages of each chat are kept in memory, so a follow-up like "and for EU orders?" is
-searched together with the question before it.
+searched together with the question before it. The chat also remembers the customer's email: if
+they send it after a ticket was opened ("my email is ..."), it's added to that ticket, with no
+model call.
+
+Replies aren't streamed token by token, because each answer is checked before the customer sees
+it. The chat page shows typing dots while it waits, then reveals the checked answer word by word.
 
 ## Quick start
 
@@ -116,8 +121,9 @@ All of them are plain code, and each has a test.
 | Answer only from the articles | The system prompt says so, and the `check` node hands off if the answer cites nothing or cites an article that wasn't retrieved |
 | Don't guess | A low search score or `confident: false` leads to a handoff, not an answer |
 | Ask for a person | Messages like "talk to a person" or "agent please" hand off at once, with no model call |
-| Personal data | Emails and phone numbers are masked before text reaches the model. The email is kept only on the ticket |
-| Input limits | Messages over 1,000 characters are refused, and each chat can send 10 messages a minute |
+| Personal data | Emails and phone numbers are masked before text reaches the model, in the chat history too. The email is kept only on the ticket |
+| Input limits | Messages over 1,000 characters are refused. Each chat can send 10 messages a minute, and each IP address 30, so starting new chats doesn't get around the limit |
+| Staff page | Set `HELPDESK_STAFF_PASSWORD` and the staff page and ticket API ask for it (the browser shows a login box; any user name works) |
 
 ## API
 
@@ -130,7 +136,10 @@ All of them are plain code, and each has a test.
 | `POST /api/tickets/{id}/resolve` | Mark a ticket resolved |
 | `GET /healthz` | Health check |
 
-FastAPI also serves interactive docs at `/docs`.
+`outcome` is `answered` (from the articles, with `sources`), `handed_off` (a ticket was opened) or
+`noted` (the message only gave an email address, which was saved for the chat's tickets). The two
+ticket routes and the staff page need the staff password if one is set. FastAPI also serves
+interactive docs at `/docs`.
 
 ## Eval
 
@@ -178,11 +187,12 @@ If you have Docker:
 
 ```bash
 docker build -t helpdesk-agent .
-docker run -p 8000:8000 -v helpdesk-data:/data helpdesk-agent
+docker run -p 8000:8000 -v helpdesk-data:/data -e HELPDESK_STAFF_PASSWORD=change-me helpdesk-agent
 ```
 
-Pass `-e HELPDESK_LLM=anthropic -e ANTHROPIC_API_KEY=...` to use a real model. CI builds the image
-and checks that it answers a question.
+The container accepts connections from other machines, so set a staff password. Pass
+`-e HELPDESK_LLM=anthropic -e ANTHROPIC_API_KEY=...` to use a real model. CI builds the image and
+checks that it answers a question and that the ticket API asks for the password.
 
 ## Project layout
 
@@ -203,14 +213,17 @@ tests/
 
 ## Limitations
 
-- The staff page and ticket API have **no login**. The server listens on `127.0.0.1` by default;
-  put it behind your own authentication before exposing it.
-- Chat history and rate limits are kept in memory, so they reset on restart and aren't shared
-  between processes.
+- The staff password is one shared password, sent with HTTP Basic. Put the server behind HTTPS
+  before exposing it, or the password travels in plain text. With no password set, the staff page
+  is open, so the server listens on `127.0.0.1` by default.
+- Chat history and rate limits are kept in memory (the last 1,000 chats), so they reset on restart
+  and aren't shared between processes. If a reverse proxy runs on another machine or container,
+  set `FORWARDED_ALLOW_IPS` to its address (uvicorn reads it). Otherwise every customer shares the
+  proxy's IP address and its per-IP limit.
 - BM25 matches words, not meaning. "Return window" won't find "30 days" unless the words overlap.
   For a larger knowledge base, add embeddings or a re-ranker.
 - Masking catches emails and phone numbers, not names or street addresses typed into a message.
-- English only, with no streaming responses.
+- English only.
 
 ## License
 
